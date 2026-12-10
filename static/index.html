@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Hunter</title>
+<style>
+  :root {
+    --bg:#f5f6fa; --card:#fff; --text:#1d2433; --muted:#667085; --line:#e4e7ee;
+    --accent:#4f46e5; --accent-soft:#eef0ff; --good:#16a34a; --mid:#d97706; --low:#9ca3af;
+    --danger:#dc2626; --radius:12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12141c; --card:#1b1e29; --text:#e8eaf2; --muted:#9aa3b5; --line:#2b3040;
+            --accent:#8b8cff; --accent-soft:#25274a; --good:#4ade80; --mid:#fbbf24; --low:#6b7280; --danger:#f87171; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  .wrap { max-width:1100px; margin:0 auto; padding:0 20px; }
+  .top { display:flex; align-items:center; gap:24px; flex-wrap:wrap; padding:14px 0 0; }
+  h1 { font-size:20px; margin:0; letter-spacing:-.01em; }
+  h1 span { color:var(--accent); }
+  .stats { display:flex; gap:8px; margin-left:auto; flex-wrap:wrap; }
+  .stat { background:var(--accent-soft); border-radius:999px; padding:3px 12px; font-size:13px; color:var(--text); }
+  .stat b { color:var(--accent); }
+  nav { display:flex; gap:4px; margin-top:10px; }
+  nav button { background:none; border:0; border-bottom:3px solid transparent; padding:10px 16px; font:inherit; color:var(--muted); cursor:pointer; font-weight:600; }
+  nav button.on { color:var(--accent); border-color:var(--accent); }
+  main { padding:22px 0 60px; }
+  .panel { display:none; } .panel.on { display:block; }
+  .bar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
+  .bar .grow { flex:1; min-width:160px; }
+  button, .btn { font:inherit; cursor:pointer; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); padding:6px 12px; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; padding:8px 16px; }
+  button.primary:hover { filter:brightness(1.08); }
+  button:disabled { opacity:.6; cursor:wait; }
+  button.small { padding:3px 9px; font-size:13px; }
+  button.danger:hover { border-color:var(--danger); color:var(--danger); }
+  input, textarea, select { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 10px; width:100%; }
+  input:focus, textarea:focus, select:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+  label { display:block; font-weight:600; font-size:13px; margin:14px 0 4px; }
+  label small { font-weight:400; color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; margin-bottom:12px; }
+  .job { display:flex; gap:16px; }
+  .score { flex:none; width:52px; height:52px; border-radius:50%; display:grid; place-items:center; font-weight:700; font-size:16px; border:3px solid var(--low); color:var(--low); }
+  .score.good { border-color:var(--good); color:var(--good); } .score.mid { border-color:var(--mid); color:var(--mid); }
+  .job .body { flex:1; min-width:0; }
+  .job h3 { margin:0; font-size:16px; } .meta { color:var(--muted); font-size:13px; margin:2px 0 8px; }
+  .snip { color:var(--muted); font-size:14px; margin:8px 0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { background:var(--accent-soft); color:var(--accent); border-radius:6px; padding:1px 8px; font-size:12px; font-weight:600; }
+  .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+  .empty { text-align:center; color:var(--muted); padding:50px 20px; }
+  .banner { background:var(--accent-soft); border-radius:var(--radius); padding:14px 18px; margin-bottom:16px; }
+  .kanban { display:grid; grid-template-columns:repeat(5, minmax(210px,1fr)); gap:12px; overflow-x:auto; padding-bottom:8px; }
+  .col { background:var(--bg); } .col h4 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); display:flex; justify-content:space-between; }
+  .kcard { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:11px 12px; margin-bottom:10px; }
+  .kcard h5 { margin:0; font-size:14px; } .kcard .meta { margin:2px 0 6px; }
+  .kcard select { padding:3px 6px; font-size:13px; margin-top:6px; }
+  .badge { display:inline-block; font-size:12px; border-radius:6px; padding:1px 7px; background:var(--accent-soft); color:var(--accent); font-weight:600; }
+  .badge.warn { background:#fef3c7; color:#92400e; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 18px; } @media (max-width:700px){ .grid2 { grid-template-columns:1fr; } .job { flex-direction:column; } }
+  .modal-bg { position:fixed; inset:0; background:rgba(10,12,20,.55); display:none; place-items:center; z-index:20; padding:20px; }
+  .modal-bg.on { display:grid; }
+  .modal { background:var(--card); border-radius:var(--radius); max-width:680px; width:100%; max-height:88vh; overflow:auto; padding:22px; }
+  .modal h2 { margin:0 0 4px; font-size:18px; }
+  .modal pre { white-space:pre-wrap; font:inherit; color:var(--muted); }
+  #toast { position:fixed; bottom:22px; left:50%; transform:translateX(-50%); background:#1d2433; color:#fff; padding:10px 18px; border-radius:10px; display:none; z-index:30; max-width:90vw; }
+  .row { display:flex; gap:10px; justify-content:flex-end; margin-top:16px; }
+  .hint { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <h1>Job <span>Hunter</span></h1>
+      <div class="stats" id="stats"></div>
+    </div>
+    <nav id="tabs">
+      <button data-tab="discover" class="on">Discover</button>
+      <button data-tab="tracker">My Applications</button>
+      <button data-tab="profile">Profile</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="discover" class="panel on">
+    <div id="banner"></div>
+    <div class="bar">
+      <button class="primary" id="searchBtn">Find new jobs</button>
+      <input class="grow" id="filter" placeholder="Filter by keyword, company, or location...">
+      <label style="margin:0;display:flex;align-items:center;gap:8px;font-weight:500;white-space:nowrap">
+        Min match <input type="range" id="minScore" min="0" max="90" step="5" value="20" style="width:110px;padding:0">
+        <span id="minScoreVal">20</span>%
+      </label>
+    </div>
+    <div id="jobList"></div>
+  </section>
+
+  <section id="tracker" class="panel">
+    <div class="bar">
+      <button class="primary" id="addBtn">+ Add a job</button>
+      <a class="btn" href="/api/export.csv" style="text-decoration:none">Export to spreadsheet (CSV)</a>
+      <span class="hint">Applied jobs with no update for 7+ days are flagged so you can follow up.</span>
+    </div>
+    <div class="kanban" id="kanban"></div>
+  </section>
+
+  <section id="profile" class="panel">
+    <div class="card" style="max-width:760px">
+      <h3 style="margin-top:0">About you</h3>
+      <p class="hint">This is used to find and rank jobs, and to draft cover letters. It never leaves your computer
+        (only your job-title keywords are sent to the job sites when you search).</p>
+      <div class="grid2">
+        <div><label>Name</label><input id="p_name"></div>
+        <div><label>Email</label><input id="p_email" type="email"></div>
+        <div><label>Major / degree</label><input id="p_major" placeholder="e.g. Computer Science"></div>
+        <div><label>Looking for</label>
+          <select id="p_level"><option value="internship">Internships</option><option value="entry">Entry-level / new grad</option><option value="any">Anything</option></select></div>
+      </div>
+      <label>Target job titles <small>(comma separated, first 4 are searched)</small></label>
+      <input id="p_titles" placeholder="software engineer, web developer, data analyst">
+      <label>Skills &amp; keywords <small>(comma separated: the more specific, the better the ranking)</small></label>
+      <textarea id="p_skills" rows="3" placeholder="python, javascript, react, sql, git, flask, teamwork"></textarea>
+      <div class="grid2">
+        <div><label>Preferred location <small>(optional, small ranking boost)</small></label><input id="p_location" placeholder="e.g. Austin"></div>
+        <div><label>&nbsp;</label><label style="font-weight:500;display:flex;gap:8px;align-items:center"><input type="checkbox" id="p_remote" style="width:auto"> Remote jobs only</label></div>
+      </div>
+      <label>Resume text <small>(optional: kept here for your reference when writing letters)</small></label>
+      <textarea id="p_resume" rows="6"></textarea>
+      <div class="row"><button class="primary" id="saveProfile">Save profile</button></div>
+    </div>
+  </section>
+</main>
+
+<div class="modal-bg" id="modalBg"><div class="modal" id="modal"></div></div>
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "";
+let jobs = [], profile = {};
+
+async function api(path, method = "GET", body) {
+  const r = await fetch("/api" + path, {
+    method, headers: {"Content-Type": "application/json", "X-Requested-With": "jobhunter"},
+    body: body ? JSON.stringify(body) : undefined });
+  let data = null; try { data = await r.json(); } catch {}
+  if (!r.ok) throw new Error((data && data.error) || r.statusText);
+  return data;
+}
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 3500);
+}
+async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message); } }
+
+/* ---------- tabs ---------- */
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === b.dataset.tab));
+});
+
+/* ---------- data ---------- */
+async function load() {
+  [jobs, profile] = await Promise.all([api("/jobs"), api("/profile")]);
+  render();
+}
+function render() { renderStats(); renderBanner(); renderDiscover(); renderTracker(); }
+
+function renderStats() {
+  const n = s => jobs.filter(j => j.status === s).length;
+  $("#stats").innerHTML =
+    `<span class="stat"><b>${n("saved")}</b> saved</span><span class="stat"><b>${n("applied")}</b> applied</span>` +
+    `<span class="stat"><b>${n("interview")}</b> interviews</span><span class="stat"><b>${n("offer")}</b> offers</span>`;
+}
+function renderBanner() {
+  const ready = (profile.titles || "").trim() || (profile.major || "").trim();
+  $("#banner").innerHTML = ready ? "" :
+    `<div class="banner"><b>Welcome!</b> Start in the <a href="#" id="goProfile">Profile tab</a>: add your major, the job titles you want,
+     and your skills. Then come back and press <b>Find new jobs</b>.</div>`;
+  const g = $("#goProfile"); if (g) g.onclick = e => { e.preventDefault(); document.querySelector('[data-tab=profile]').click(); };
+}
+
+/* ---------- discover ---------- */
+const scoreClass = s => s >= 60 ? "good" : s >= 35 ? "mid" : "";
+function renderDiscover() {
+  const min = +$("#minScore").value, q = $("#filter").value.trim().toLowerCase();
+  const list = jobs.filter(j => ["new", "saved"].includes(j.status) && j.score >= min &&
+    (!q || (j.title + " " + j.company + " " + j.location + " " + j.snippet).toLowerCase().includes(q)));
+  $("#jobList").innerHTML = list.length ? list.slice(0, 150).map(j => `
+    <div class="card job">
+      <div class="score ${scoreClass(j.score)}" title="Match score">${j.score}</div>
+      <div class="body">
+        <h3>${esc(j.title)}</h3>
+        <div class="meta">${esc(j.company)} · ${esc(j.location || "Location not listed")} · ${esc(j.source)}${j.posted ? " · " + esc(j.posted) : ""}${j.status === "saved" ? " · <b>★ saved</b>" : ""}</div>
+        <div class="chips">${j.matched.map(m => `<span class="chip">${esc(m)}</span>`).join("")}</div>
+        <div class="snip">${esc(j.snippet)}</div>
+        <div class="actions">
+          <button class="small" data-a="details" data-id="${j.id}">Details</button>
+          ${safeUrl(j.url) ? `<a class="btn small" style="text-decoration:none;font-size:13px;padding:3px 9px" href="${esc(safeUrl(j.url))}" target="_blank" rel="noopener noreferrer">Open posting ↗</a>` : ""}
+          ${j.status !== "saved" ? `<button class="small" data-a="saved" data-id="${j.id}">★ Save</button>` : ""}
+          <button class="small" data-a="applied" data-id="${j.id}">✓ I applied</button>
+          <button class="small" data-a="letter" data-id="${j.id}">✉ Cover letter</button>
+          <button class="small danger" data-a="hidden" data-id="${j.id}">Hide</button>
+        </div>
+      </div>
+    </div>`).join("") :
+    `<div class="empty">${jobs.some(j => j.status === "new") ? "No jobs match these filters. Try lowering the minimum match." :
+      "No jobs yet. Fill in your profile, then press <b>Find new jobs</b>."}</div>`;
+}
+$("#minScore").oninput = e => { $("#minScoreVal").textContent = e.target.value; renderDiscover(); };
+$("#filter").oninput = renderDiscover;
+$("#searchBtn").onclick = () => guard(async () => {
+  const b = $("#searchBtn"); b.disabled = true; b.textContent = "Searching...";
+  try {
+    const r = await api("/search", "POST", {});
+    await load();
+    const errs = Object.keys(r.errors);
+    toast(`Found ${r.added} new job${r.added === 1 ? "" : "s"}` + (errs.length ? `. Could not reach: ${errs.join(", ")}` : ""));
+  } finally { b.disabled = false; b.textContent = "Find new jobs"; }
+});
+
+/* ---------- tracker ---------- */
+const COLS = [["saved","Saved"],["applied","Applied"],["interview","Interview"],["offer","Offer"],["rejected","Rejected"]];
+function daysSince(d) { return d ? Math.floor((Date.now() - new Date(d + "T00:00:00").getTime()) / 864e5) : null; }
+function renderTracker() {
+  $("#kanban").innerHTML = COLS.map(([st, label]) => {
+    const items = jobs.filter(j => j.status === st).sort((a, b) => (b.updated_on || "").localeCompare(a.updated_on || ""));
+    return `<div class="col"><h4>${label}<span>${items.length}</span></h4>` + items.map(j => {
+      const d = daysSince(j.applied_on), stale = st === "applied" && d !== null && d >= 7;
+      return `<div class="kcard">
+        <h5>${esc(j.title)}</h5>
+        <div class="meta">${esc(j.company)}</div>
+        ${d !== null && st !== "saved" ? `<span class="badge ${stale ? "warn" : ""}">${stale ? "Follow up: " : ""}applied ${d}d ago</span>` : ""}
+        ${j.notes ? `<div class="hint" style="margin-top:6px">📝 ${esc(j.notes.slice(0, 80))}${j.notes.length > 80 ? "..." : ""}</div>` : ""}
+        <div class="actions" style="margin-top:8px">
+          ${safeUrl(j.url) ? `<a class="btn small" style="text-decoration:none;font-size:13px;padding:3px 9px" href="${esc(safeUrl(j.url))}" target="_blank" rel="noopener noreferrer">Open ↗</a>` : ""}
+          <button class="small" data-a="notes" data-id="${j.id}">Notes</button>
+          <button class="small" data-a="letter" data-id="${j.id}">✉</button>
+        </div>
+        <select data-a="move" data-id="${j.id}">
+          ${COLS.map(([s, l]) => `<option value="${s}" ${s === st ? "selected" : ""}>${l}</option>`).join("")}
+          <option value="new">Back to Discover</option><option value="hidden">Remove</option>
+        </select>
+      </div>`; }).join("") + `</div>`;
+  }).join("");
+}
+
+/* ---------- actions ---------- */
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-a]"); if (!el || el.tagName === "SELECT") return;
+  const id = +el.dataset.id, a = el.dataset.a;
+  guard(async () => {
+    if (a === "details") return showDetails(id);
+    if (a === "letter") return showLetter(id);
+    if (a === "notes") return showNotes(id);
+    await api("/jobs/" + id, "PATCH", {status: a});
+    toast(a === "applied" ? "Nice! Moved to My Applications." : a === "saved" ? "Saved." : "Hidden.");
+    await load();
+  });
+});
+document.addEventListener("change", e => {
+  const el = e.target.closest("select[data-a=move]"); if (!el) return;
+  guard(async () => { await api("/jobs/" + el.dataset.id, "PATCH", {status: el.value}); await load(); });
+});
+
+/* ---------- modal ---------- */
+function openModal(html) { $("#modal").innerHTML = html; $("#modalBg").classList.add("on"); }
+function closeModal() { $("#modalBg").classList.remove("on"); }
+$("#modalBg").onclick = e => { if (e.target.id === "modalBg") closeModal(); };
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+
+async function showDetails(id) {
+  const j = await api("/jobs/" + id);
+  openModal(`<h2>${esc(j.title)}</h2><div class="meta">${esc(j.company)} · ${esc(j.location)} · match ${j.score}%</div>
+    <div class="chips" style="margin-bottom:12px">${j.matched.map(m => `<span class="chip">${esc(m)}</span>`).join("")}</div>
+    <pre>${esc(j.description || "No description available.")}</pre>
+    <div class="row"><button onclick="closeModal()">Close</button></div>`);
+}
+async function showLetter(id) {
+  const [j, l] = await Promise.all([api("/jobs/" + id), api("/jobs/" + id + "/letter", "POST", {})]);
+  openModal(`<h2>Cover letter draft</h2><p class="hint">A starter for ${esc(j.title)} at ${esc(j.company)}. Fill in the [bracketed] parts with
+    your own real experience before sending.</p>
+    <textarea id="letterText" rows="16">${esc(l.text)}</textarea>
+    <div class="row"><button onclick="closeModal()">Close</button>
+    <button class="primary" id="copyLetter">Copy to clipboard</button></div>`);
+  $("#copyLetter").onclick = async () => {
+    try { await navigator.clipboard.writeText($("#letterText").value); toast("Copied!"); }
+    catch { $("#letterText").select(); toast("Press Ctrl+C to copy"); }
+  };
+}
+function showNotes(id) {
+  const j = jobs.find(x => x.id === id);
+  openModal(`<h2>Notes</h2><div class="meta">${esc(j.title)} at ${esc(j.company)}</div>
+    <textarea id="notesText" rows="8" placeholder="Recruiter name, interview dates, follow-up ideas...">${esc(j.notes)}</textarea>
+    <div class="row"><button onclick="closeModal()">Cancel</button><button class="primary" id="saveNotes">Save</button></div>`);
+  $("#saveNotes").onclick = () => guard(async () => {
+    await api("/jobs/" + id, "PATCH", {notes: $("#notesText").value}); closeModal(); await load(); });
+}
+$("#addBtn").onclick = () => {
+  openModal(`<h2>Add a job</h2><p class="hint">Found a posting yourself? Add it here to track it.</p>
+    <label>Job title *</label><input id="m_title">
+    <div class="grid2"><div><label>Company</label><input id="m_company"></div><div><label>Location</label><input id="m_location"></div></div>
+    <label>Link to posting</label><input id="m_url" placeholder="https://...">
+    <label>Description <small>(optional: paste it so it can be scored against your skills)</small></label><textarea id="m_desc" rows="5"></textarea>
+    <label>Status</label><select id="m_status"><option value="saved">Saved</option><option value="applied">Applied</option></select>
+    <div class="row"><button onclick="closeModal()">Cancel</button><button class="primary" id="saveJob">Add job</button></div>`);
+  $("#saveJob").onclick = () => guard(async () => {
+    await api("/jobs", "POST", {title: $("#m_title").value, company: $("#m_company").value, location: $("#m_location").value,
+      url: $("#m_url").value, description: $("#m_desc").value, status: $("#m_status").value});
+    closeModal(); await load(); toast("Added.");
+  });
+};
+
+/* ---------- profile ---------- */
+const PF = ["name","email","major","level","titles","skills","location","resume"];
+function renderProfile() {
+  PF.forEach(k => $("#p_" + k).value = profile[k] ?? "");
+  $("#p_remote").checked = !!profile.remote_only;
+}
+$("#saveProfile").onclick = () => guard(async () => {
+  const body = {remote_only: $("#p_remote").checked};
+  PF.forEach(k => body[k] = $("#p_" + k).value);
+  profile = await api("/profile", "POST", body);
+  await load(); renderProfile(); toast("Profile saved. Matches re-ranked.");
+});
+
+load().then(renderProfile).catch(e => toast(e.message));
+</script>
+</body>
+</html>

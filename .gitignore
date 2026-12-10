@@ -1,0 +1,9 @@
+# Personal data: never commit
+data/
+.env
+*.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
