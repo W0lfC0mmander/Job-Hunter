@@ -36,6 +36,69 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(app.safe_url("https://a.com/x"), "https://a.com/x")
 
 
+SAMPLE_RESUME = """Alex Rivera
+Austin, TX · 555-010-0000 · alex.rivera@example.com
+Summary
+Student seeking internship or entry-level roles in software, embedded, or robotics where hardware and software meet.
+Education
+State University – Austin, TX
+B.S. in Computer Engineering (second bachelor's) · Expected [Month Year]
+B.S. in Mechanical Engineering · Graduated 2021
+Technical Skills
+Languages: C++, Python, HTML/CSS
+Tools: Git, AI-assisted development (Claude, via CodePath), SolidWorks
+Languages (spoken): English, Spanish
+Page 1 of 2
+Projects
+Line Painting Robot – Senior Design · 2021
+Designed and built a robot that paints regulation lines on a football field by following a path
+script
+Integrated mechanical design with control scripting; [add your role]
+Web Dashboard – Class Project · Oct 2026
+Built a Python dashboard that charts sensor data
+Experience
+Warehouse Associate, Acme Supply · Oct 2023 – Aug 2024
+Operated forklifts to move pallets between trucks and storage
+Page 2 of 2
+"""
+
+
+class ResumeImportTests(unittest.TestCase):
+    def test_parse_fields(self):
+        p = app.parse_resume(SAMPLE_RESUME)["profile"]
+        self.assertEqual(p["name"], "Alex Rivera")
+        self.assertEqual(p["email"], "alex.rivera@example.com")
+        self.assertEqual(p["location"], "Austin, TX")
+        self.assertEqual(p["major"], "Computer Engineering, Mechanical Engineering")
+        self.assertEqual(p["level"], "both")
+        self.assertEqual(p["titles"], "software engineer, embedded software engineer, robotics engineer")
+
+    def test_skills_are_clean(self):
+        skills = app.parse_resume(SAMPLE_RESUME)["profile"]["skills"].split(", ")
+        for s in ("c++", "python", "html", "css", "git", "solidworks", "ai-assisted development"):
+            self.assertIn(s, skills)
+        self.assertNotIn("english", skills)       # spoken languages are not skills
+        self.assertNotIn("claude", skills)        # parentheses are not split into skills
+
+    def test_placeholders_are_ignored_and_reported(self):
+        r = app.parse_resume(SAMPLE_RESUME)
+        self.assertEqual(len(r["warnings"]), 1)
+        self.assertIn("2", r["warnings"][0])
+
+    def test_bullets_and_best_match(self):
+        items = app.resume_bullets(SAMPLE_RESUME)
+        self.assertEqual(items[0][0], "Line Painting Robot – Senior Design")
+        self.assertTrue(items[0][1].endswith("path script"))  # wrapped PDF lines are rejoined
+        title, bullet = app.best_bullet(SAMPLE_RESUME, {"title": "Python Developer", "description": "dashboard charts"})
+        self.assertEqual(title, "Web Dashboard – Class Project")
+
+    def test_location_matches_whole_terms(self):
+        p = dict(PROFILE, location="Austin, TX")
+        near = {"title": "Software Engineer Intern", "description": "python", "location": "Austin, TX"}
+        far = {"title": "Software Engineer Intern", "description": "python", "location": "Flexible / Remote"}
+        self.assertGreater(app.score_job(near, p)[0], app.score_job(far, p)[0])
+
+
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

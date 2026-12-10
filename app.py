@@ -27,9 +27,9 @@ DB_PATH = BASE / "data" / "jobs.db"
 INDEX = BASE / "static" / "index.html"
 
 STATUSES = ["new", "saved", "applied", "interview", "offer", "rejected", "hidden"]
-LEVELS = ["any", "internship", "entry"]
+LEVELS = ["both", "internship", "entry", "any"]
 DEFAULT_PROFILE = {
-    "name": "", "email": "", "major": "", "level": "internship",
+    "name": "", "email": "", "major": "", "level": "both",
     "titles": "", "skills": "", "location": "", "remote_only": False, "resume": "",
 }
 
@@ -110,15 +110,15 @@ def score_job(job, profile):
             title_part = max(title_part, sum(term_in(w, title) for w in words) / len(words))
 
     score = 55 * skill_part + 40 * title_part
-    level = profile.get("level", "any")
-    if level == "internship" and "intern" in title:
+    level = profile.get("level", "both")
+    if level in ("internship", "both") and "intern" in title:
         score += 10
-    elif level == "entry" and ENTRY.search(title):
+    elif level in ("entry", "both") and ENTRY.search(title):
         score += 10
-    if level in ("internship", "entry") and SENIOR.search(title):
+    if level != "any" and SENIOR.search(title):
         score -= 30
-    loc = (profile.get("location") or "").strip().lower()
-    if loc and loc in (job.get("location") or "").lower():
+    job_loc = (job.get("location") or "").lower()
+    if any(term_in(t, job_loc) for t in split_terms(profile.get("location"))):
         score += 5
     return max(0, min(100, round(score))), matched
 
@@ -218,12 +218,13 @@ def run_search(profile):
         raise ValueError("Add at least one target job title (or your major) in the Profile tab first.")
     queries = queries[:4]
     words = sorted({w for q in queries for w in q.split() if len(w) > 2})
-    level = profile.get("level", "any")
-    muse_level = {"internship": "Internship", "entry": "Entry Level"}.get(level, "")
+    level = profile.get("level", "both")
+    muse_levels = {"internship": ["Internship"], "entry": ["Entry Level"],
+                   "both": ["Internship", "Entry Level"]}.get(level, [""])
 
     tasks = [("Remotive", fetch_remotive, (q,), False) for q in queries]
     tasks.append(("Arbeitnow", fetch_arbeitnow, (None,), True))
-    tasks += [("The Muse", fetch_muse, (muse_level, p), True) for p in (1, 2, 3)]
+    tasks += [("The Muse", fetch_muse, (lv, p), True) for lv in muse_levels for p in (1, 2, 3)]
 
     found, errors = [], {}
     with ThreadPoolExecutor(max_workers=6) as ex:
@@ -252,6 +253,182 @@ def run_search(profile):
             added += cur.rowcount
         rescore_all(c, profile)
     return {"added": added, "checked": len(found), "errors": errors}
+
+
+# ------------------------------------------------------------ resume import
+# Runs entirely on your computer. Plain-text heuristics, no AI and no network.
+
+SECTION_NAMES = {
+    "summary", "objective", "profile", "education", "technical skills", "skills", "projects",
+    "experience", "work experience", "professional experience", "activities & certifications",
+    "activities", "certifications", "references",
+}
+SKILL_STOP = {"mills", "lathes", "drills", "and", ""}
+KNOWN_SKILLS = [
+    "python", "java", "javascript", "typescript", "c++", "c#", "sql", "html", "css", "react",
+    "node.js", "git", "linux", "matlab", "solidworks", "autocad", "ansys", "pspice", "simulink",
+    "labview", "embedded systems", "microcontroller", "arduino", "raspberry pi", "robotics",
+    "cad", "3d printing", "machine learning", "data structures", "algorithms", "operating systems",
+    "verilog", "vhdl", "fpga", "pcb", "rtos", "ros", "docker", "aws", "flask", "django",
+    "rest api", "mechatronics", "control systems",
+]
+TITLE_WORDS = {"embedded": "embedded software engineer"}
+
+
+def strip_placeholders(text):
+    return re.sub(r"\[[^\]]*\]", " ", text or "")
+
+
+def split_sections(text):
+    sections, cur = {"header": []}, "header"
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or re.fullmatch(r"Page \d+ of \d+", line, re.I):
+            continue
+        if line.lower().rstrip(":") in SECTION_NAMES:
+            cur = line.lower().rstrip(":")
+            sections.setdefault(cur, [])
+        else:
+            sections[cur].append(line)
+    return sections
+
+
+def split_top_level(s):
+    """Split on commas that are not inside (parentheses)."""
+    parts, depth, cur = [], 0, ""
+    for ch in s:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return parts + [cur]
+
+
+def extract_skills(sections, clean_text):
+    lines = sections.get("technical skills") or sections.get("skills") or []
+    groups = []
+    for line in lines:  # "Label: a, b, c", merging wrapped continuation lines
+        if re.match(r"^[A-Za-z &/()-]{2,40}:", line):
+            groups.append(line)
+        elif groups:
+            groups[-1] += " " + line
+    skills = []
+    for g in groups:
+        label, _, rest = g.partition(":")
+        if "spoken" in label.lower():
+            continue
+        for part in split_top_level(rest):
+            part = re.sub(r"\(.*?\)", "", part).strip(" .;").lower()
+            for s in (part.split("/") if part == "html/css" else [part]):
+                s = s.strip()
+                if s not in SKILL_STOP and s not in skills:
+                    skills.append(s)
+    lower = clean_text.lower()
+    for k in KNOWN_SKILLS:  # also pick up skills mentioned elsewhere in the resume
+        if k not in skills and term_in(k, lower):
+            skills.append(k)
+    return skills[:30]
+
+
+def extract_titles(sections, skills):
+    summary = " ".join(sections.get("summary", []) + sections.get("objective", []))
+    titles = []
+    m = re.search(r"\broles?\s+in\s+([^.]+?)(?:\s+where\b|\.|$)", summary, re.I)
+    if m:
+        for word in re.split(r",|\bor\b|\band\b", m.group(1)):
+            word = word.strip().lower()
+            if word and len(word.split()) <= 2:
+                titles.append(TITLE_WORDS.get(word, word + " engineer"))
+    fallback = [  # used only when the summary does not name roles
+        ({"embedded systems", "microcontroller", "arduino", "pspice", "fpga"}, "embedded software engineer"),
+        ({"robotics", "ros"}, "robotics engineer"),
+        ({"solidworks", "autocad", "cad", "ansys"}, "mechanical engineer"),
+        ({"python", "javascript", "java", "c++", "html", "react"}, "software engineer"),
+    ]
+    if not titles:
+        titles = [title for keys, title in fallback if keys & set(skills)]
+    return titles[:6]
+
+
+def parse_resume(text):
+    text = text or ""
+    clean = strip_placeholders(text)
+    sections = split_sections(clean)
+    head = [ln for ln in sections["header"] if ln]
+    out = {}
+    if head and len(head[0].split()) <= 6 and "@" not in head[0]:
+        out["name"] = head[0]
+    m = re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", clean)
+    if m:
+        out["email"] = m.group(0)
+    for line in head[1:4]:  # the contact line, e.g. "City, ST · phone · email"
+        m = re.search(r"([A-Z][A-Za-z. ]+),\s*([A-Z]{2})\b", line)
+        if m:
+            out["location"] = f"{m.group(1).strip()}, {m.group(2)}"
+            break
+    majors = re.findall(
+        r"(?:\bB\.?\s?[SA]\.?|Bachelor(?:'s)?(?:\s+of\s+(?:Science|Arts))?)\s+in\s+"
+        r"([A-Za-z &]+?)(?=\s*(?:\(|·|,|$))", " \n".join(sections.get("education", [])), re.M)
+    majors = list(dict.fromkeys(x.strip() for x in majors if x.strip()))
+    if majors:
+        out["major"] = ", ".join(majors)
+    summary = " ".join(sections.get("summary", []) + sections.get("objective", [])).lower()
+    wants_intern, wants_entry = "intern" in summary, bool(re.search(r"entry|new grad|junior", summary))
+    out["level"] = "internship" if wants_intern and not wants_entry else \
+        "entry" if wants_entry and not wants_intern else "both"
+    skills = extract_skills(sections, clean)
+    if skills:
+        out["skills"] = ", ".join(skills)
+    titles = extract_titles(sections, skills)
+    if titles:
+        out["titles"] = ", ".join(titles)
+    placeholders = len(re.findall(r"\[[^\]]*\]", text))
+    warnings = [f"Your resume still has {placeholders} [bracketed] placeholder"
+                f"{'s' if placeholders != 1 else ''} to fill in."] if placeholders else []
+    return {"profile": out, "warnings": warnings}
+
+
+def resume_bullets(text):
+    """Return [(entry title, bullet text)] for the Projects and Experience sections."""
+    sections = split_sections(strip_placeholders(text))
+    entries = []
+    for key in ("projects", "experience", "work experience", "professional experience"):
+        cur = None
+        for line in sections.get(key, []):
+            if re.search(r"·\s*(?:[A-Za-z]{3,9}\.? )?(?:19|20)\d{2}", line):
+                cur = {"title": re.split(r"\s+·\s+", line)[0].strip(), "lines": []}
+                entries.append(cur)
+            elif cur is not None and re.search(r"[A-Za-z]{3}", line):
+                cur["lines"].append(line)
+    out = []
+    for e in entries:
+        if not e["lines"]:
+            continue
+        longest, prev, bullets = max(len(x) for x in e["lines"]), 0, []
+        for line in e["lines"]:  # PDF text wraps lines; a short line followed by a capital starts a new bullet
+            if bullets and not (line[:1].isupper() and prev < 0.75 * longest):
+                bullets[-1] += " " + line
+            else:
+                bullets.append(line)
+            prev = len(line)
+        out += [(e["title"], b.strip(" ;,")) for b in bullets]
+    return out
+
+
+def best_bullet(resume_text, job):
+    items = resume_bullets(resume_text)
+    if not items:
+        return None
+    words = set(re.findall(r"[a-z][a-z+#]{3,}", ((job.get("title") or "") + " " + (job.get("description") or "")).lower()))
+    scored = [(len(words & set(re.findall(r"[a-z][a-z+#]{3,}", b.lower()))), -i, t, b)
+              for i, (t, b) in enumerate(items)]
+    best = max(scored)
+    return best[2], best[3]
 
 
 # ------------------------------------------------------------------ API
@@ -363,12 +540,18 @@ def api_letter(job_id):
     skill_txt = ", ".join(skills[:-1]) + (" and " if len(skills) > 1 else "") + skills[-1] if skills else "[your key skills]"
     major = p["major"].strip() or "[your major]"
     company = job["company"] or "your"
+    hit = best_bullet(p.get("resume", ""), job)
+    if hit:
+        story = (f"[From your resume ({hit[0][:70]}): \"{hit[1][:240]}\" Rewrite this in your own words: "
+                 f"what you built, what you used, and the result.]")
+    else:
+        story = ("[Add 2-3 sentences about one specific project or experience that relates to this role. "
+                 "Say what you built, what you used, and what the result was.]")
     text = (
         f"Dear {job['company'] or 'Hiring'} Hiring Team,\n\n"
         f"I am excited to apply for the {job['title']} role. I am studying {major}, and my coursework "
         f"and projects have given me hands-on experience with {skill_txt}.\n\n"
-        f"[Add 2-3 sentences about one specific project or experience that relates to this role. "
-        f"Say what you built, what you used, and what the result was.]\n\n"
+        f"{story}\n\n"
         f"I am particularly interested in {company} because [add one genuine reason, such as a product, "
         f"mission, or team that stands out to you]. I would welcome the chance to discuss how I can contribute.\n\n"
         f"Thank you for your time and consideration.\n\n"
@@ -397,6 +580,11 @@ def handle_api(method, path, body):
             return get_profile()
         if method == "POST":
             return api_save_profile(body)
+    elif path == "/profile/import" and method == "POST":
+        text = str(body.get("text") or "").strip()
+        if len(text) < 40:
+            raise ValueError("Paste your resume text into the Resume box first.")
+        return parse_resume(text)
     elif path == "/jobs":
         if method == "GET":
             return api_list_jobs()

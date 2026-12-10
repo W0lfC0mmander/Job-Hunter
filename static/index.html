@@ -115,12 +115,18 @@
       <h3 style="margin-top:0">About you</h3>
       <p class="hint">This is used to find and rank jobs, and to draft cover letters. It never leaves your computer
         (only your job-title keywords are sent to the job sites when you search).</p>
+      <div class="banner" style="margin:14px 0 0">
+        <b>Quick start:</b> open your resume PDF, select all (Ctrl/Cmd+A), copy, and paste it here.
+        <textarea id="p_resume" rows="6" style="margin-top:8px" placeholder="Paste your resume text here..."></textarea>
+        <div class="row" style="margin-top:8px"><button class="primary" id="importBtn">Fill the form from my resume</button></div>
+        <div class="hint">Your resume also lets cover letters quote your real projects. Nothing is sent anywhere.</div>
+      </div>
       <div class="grid2">
         <div><label>Name</label><input id="p_name"></div>
         <div><label>Email</label><input id="p_email" type="email"></div>
         <div><label>Major / degree</label><input id="p_major" placeholder="e.g. Computer Science"></div>
         <div><label>Looking for</label>
-          <select id="p_level"><option value="internship">Internships</option><option value="entry">Entry-level / new grad</option><option value="any">Anything</option></select></div>
+          <select id="p_level"><option value="both">Internships or entry-level</option><option value="internship">Internships only</option><option value="entry">Entry-level / new grad only</option><option value="any">Anything</option></select></div>
       </div>
       <label>Target job titles <small>(comma separated, first 4 are searched)</small></label>
       <input id="p_titles" placeholder="software engineer, web developer, data analyst">
@@ -130,8 +136,6 @@
         <div><label>Preferred location <small>(optional, small ranking boost)</small></label><input id="p_location" placeholder="e.g. Austin"></div>
         <div><label>&nbsp;</label><label style="font-weight:500;display:flex;gap:8px;align-items:center"><input type="checkbox" id="p_remote" style="width:auto"> Remote jobs only</label></div>
       </div>
-      <label>Resume text <small>(optional: kept here for your reference when writing letters)</small></label>
-      <textarea id="p_resume" rows="6"></textarea>
       <div class="row"><button class="primary" id="saveProfile">Save profile</button></div>
     </div>
   </section>
@@ -154,9 +158,9 @@ async function api(path, method = "GET", body) {
   if (!r.ok) throw new Error((data && data.error) || r.statusText);
   return data;
 }
-function toast(msg) {
+function toast(msg, ms = 3500) {
   const t = $("#toast"); t.textContent = msg; t.style.display = "block";
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 3500);
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", ms);
 }
 async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message); } }
 
@@ -324,6 +328,11 @@ function renderProfile() {
   PF.forEach(k => $("#p_" + k).value = profile[k] ?? "");
   $("#p_remote").checked = !!profile.remote_only;
 }
+$("#importBtn").onclick = () => guard(async () => {
+  const r = await api("/profile/import", "POST", {text: $("#p_resume").value});
+  Object.entries(r.profile).forEach(([k, v]) => { if (PF.includes(k) && k !== "resume") $("#p_" + k).value = v; });
+  toast("Filled in from your resume. Review it, then press Save profile. " + (r.warnings[0] || ""), 8000);
+});
 $("#saveProfile").onclick = () => guard(async () => {
   const body = {remote_only: $("#p_remote").checked};
   PF.forEach(k => body[k] = $("#p_" + k).value);

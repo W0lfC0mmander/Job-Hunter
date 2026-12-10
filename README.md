@@ -18,7 +18,11 @@ Your browser opens at http://localhost:8000. (`--port 9000` and `--no-browser` a
 
 ## How to use it
 
-1. **Profile tab:** enter your major, target job titles, and skills. Save.
+1. **Profile tab:** open your resume PDF, copy all the text, paste it into the box, and press
+   **Fill the form from my resume**. It fills in your name, email, degrees, skills, target roles, and
+   whether you want internships or entry-level jobs. Review it, then Save. (It runs locally with plain
+   text rules, no AI, and flags any `[bracketed]` placeholders left in your resume.) You can also fill
+   the form in by hand. Cover letters quote the most relevant project or job from your resume.
 2. **Discover tab:** press **Find new jobs**. Results are ranked by match score (0-100) and show which of your skills each job mentions. Use **Details**, **Save**, **Cover letter**, or **I applied**.
 3. **My Applications tab:** board (Saved, Applied, Interview, Offer, Rejected). Add notes, move jobs with the dropdown, and watch for the "Follow up" flag after 7 days. **Export** gives you a CSV.
 
