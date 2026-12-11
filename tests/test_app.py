@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -97,6 +98,105 @@ class ResumeImportTests(unittest.TestCase):
         near = {"title": "Software Engineer Intern", "description": "python", "location": "Austin, TX"}
         far = {"title": "Software Engineer Intern", "description": "python", "location": "Flexible / Remote"}
         self.assertGreater(app.score_job(near, p)[0], app.score_job(far, p)[0])
+
+
+USAJOBS_SEARCH = {"SearchResult": {"SearchResultItems": [{
+    "MatchedObjectId": "812345",
+    "MatchedObjectDescriptor": {
+        "PositionTitle": "Pathways Intern (Computer Engineering)", "OrganizationName": "NASA",
+        "PositionLocationDisplay": "Kennedy Space Center, Florida",
+        "PositionURI": "https://www.usajobs.gov/job/812345", "ApplyURI": ["https://www.usajobs.gov/apply/812345"],
+        "QualificationSummary": "Coursework in C++ and embedded systems.",
+        "PublicationStartDate": "2026-12-01T00:00:00",
+        "UserArea": {"Details": {"JobSummary": "Support <b>robotics</b> software."}}}}]}}
+USAJOBS_CODES = {"CodeList": [{"id": "HiringPath", "ValidValue": [
+    {"Code": "PUBLIC", "Value": "The public", "IsDisabled": "No"},
+    {"Code": "STUDENT", "Value": "Students", "IsDisabled": "No"},
+    {"Code": "OLD", "Value": "Old student path", "IsDisabled": "Yes"},
+    {"Code": "GRADS", "Value": "Recent graduates", "IsDisabled": "No"}]}]}
+
+
+class UsajobsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        app.DB_PATH = Path(self.tmp.name) / "t.db"
+        app.init_db()
+        app.api_save_profile(PROFILE)
+        self.orig_http = app.http_json
+
+    def tearDown(self):
+        app.http_json = self.orig_http
+        self.tmp.cleanup()
+
+    def test_parse_search_and_send_credentials(self):
+        seen = {}
+
+        def fake(url, timeout=20, headers=None):
+            seen.update(url=url, headers=headers)
+            return USAJOBS_SEARCH
+        app.http_json = fake
+        jobs = app.fetch_usajobs("robotics", "KEY123", "me@example.com", "STUDENT")
+        self.assertEqual(seen["headers"], {"User-Agent": "me@example.com", "Authorization-Key": "KEY123"})
+        self.assertIn("HiringPath=STUDENT", seen["url"])
+        self.assertEqual(jobs[0]["company"], "NASA")
+        self.assertEqual(jobs[0]["url"], "https://www.usajobs.gov/job/812345")
+        self.assertIn("Support robotics software.", jobs[0]["description"])
+
+    def test_path_codes_lookup(self):
+        app.http_json = lambda url, timeout=20, headers=None: USAJOBS_CODES
+        self.assertEqual(app.usajobs_path_codes("both"), ["STUDENT", "GRADS"])
+        self.assertEqual(app.usajobs_path_codes("internship"), ["STUDENT"])
+        self.assertEqual(app.usajobs_path_codes("any"), [])
+
+    def test_key_is_never_returned(self):
+        r = app.api_save_settings({"usajobs_email": "me@example.com", "usajobs_key": "SECRETKEY"})
+        self.assertEqual(r, {"usajobs_email": "me@example.com", "usajobs_key_set": True})
+        self.assertNotIn("SECRETKEY", json.dumps(app.api_get_settings()))
+        app.api_save_settings({"usajobs_email": "me@example.com"})  # blank key keeps the saved one
+        self.assertTrue(app.api_get_settings()["usajobs_key_set"])
+        app.api_save_settings({"clear_usajobs": True})
+        self.assertFalse(app.api_get_settings()["usajobs_key_set"])
+
+    def test_settings_validation(self):
+        with self.assertRaises(ValueError):
+            app.api_save_settings({"usajobs_email": "me@example.com", "usajobs_key": "bad key\nX: y"})
+        with self.assertRaises(ValueError):
+            app.api_save_settings({"usajobs_key": "KEYONLY"})  # key needs the email too
+
+    def test_search_uses_usajobs_only_with_a_key(self):
+        calls = []
+        orig = (app.fetch_remotive, app.fetch_arbeitnow, app.fetch_muse, app.fetch_usajobs, app.usajobs_path_codes)
+        app.fetch_remotive = lambda q: []
+        app.fetch_arbeitnow = lambda q=None: []
+        app.fetch_muse = lambda lvl, p: []
+        app.usajobs_path_codes = lambda level: ["STUDENT"]
+        app.fetch_usajobs = lambda q, k, e, code=None: calls.append((q, code)) or app.fetch_usajobs_fake
+        app.fetch_usajobs_fake = [dict(source="USAJOBS", ext_id="9", title="Software Engineer Intern", company="NASA",
+                                       location="Florida", url="https://www.usajobs.gov/job/9", description="python", posted="")]
+        try:
+            app.run_search(app.get_profile(), {})
+            self.assertEqual(calls, [])  # no key saved, so USAJOBS is skipped
+            r = app.run_search(app.get_profile(), {"usajobs_key": "K", "usajobs_email": "a@b.co"})
+        finally:
+            (app.fetch_remotive, app.fetch_arbeitnow, app.fetch_muse, app.fetch_usajobs, app.usajobs_path_codes) = orig
+        self.assertEqual(sorted(calls), [("software engineer", "STUDENT"), ("web developer", "STUDENT")])
+        self.assertEqual(r["added"], 1)
+
+    def test_errors_never_contain_the_key(self):
+        def boom(q, k, e, code=None):
+            raise OSError("401 for key " + k)
+        orig = (app.fetch_remotive, app.fetch_arbeitnow, app.fetch_muse, app.fetch_usajobs, app.usajobs_path_codes)
+        app.fetch_remotive = lambda q: []
+        app.fetch_arbeitnow = lambda q=None: []
+        app.fetch_muse = lambda lvl, p: []
+        app.usajobs_path_codes = lambda level: []
+        app.fetch_usajobs = boom
+        try:
+            r = app.run_search(app.get_profile(), {"usajobs_key": "TOPSECRET", "usajobs_email": "a@b.co"})
+        finally:
+            (app.fetch_remotive, app.fetch_arbeitnow, app.fetch_muse, app.fetch_usajobs, app.usajobs_path_codes) = orig
+        self.assertIn("USAJOBS", r["errors"])
+        self.assertNotIn("TOPSECRET", json.dumps(r))
 
 
 class ApiTests(unittest.TestCase):

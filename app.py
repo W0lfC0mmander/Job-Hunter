@@ -10,6 +10,7 @@ import csv
 import html
 import io
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -64,6 +65,10 @@ def init_db():
             );
             """
         )
+    try:  # the database can hold an API key, so keep it private to your user account
+        os.chmod(DB_PATH, 0o600)
+    except OSError:
+        pass
 
 
 # ------------------------------------------------------------------ helpers
@@ -137,6 +142,12 @@ def get_profile(c=None):
         return read(cc)
 
 
+def get_settings():
+    with conn() as c:
+        row = c.execute("SELECT v FROM kv WHERE k='settings'").fetchone()
+    return json.loads(row["v"]) if row else {}
+
+
 def rescore_all(c, profile):
     rows = c.execute("SELECT id, title, description, location FROM jobs").fetchall()
     for r in rows:
@@ -152,10 +163,10 @@ def now():
 # Free, key-less public job APIs. Each returns a list of normalized job dicts.
 
 
-def http_json(url, timeout=20):
-    req = urllib.request.Request(
-        url, headers={"User-Agent": "JobHunter/1.0 (personal use)", "Accept": "application/json"}
-    )
+def http_json(url, timeout=20, headers=None):
+    hdrs = {"User-Agent": "JobHunter/1.0 (personal use)", "Accept": "application/json"}
+    hdrs.update(headers or {})
+    req = urllib.request.Request(url, headers=hdrs)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
@@ -207,12 +218,62 @@ def fetch_muse(level_name, page):
     return out
 
 
+def usajobs_path_codes(level):
+    """Look up USAJOBS hiring-path codes for students / recent graduates (public list, no key needed)."""
+    wanted = []
+    if level in ("internship", "both"):
+        wanted.append(("student",))
+    if level in ("entry", "both"):
+        wanted.append(("recent grad", "graduate"))
+    if not wanted:
+        return []
+    found = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            if "Code" in x and "Value" in x and x.get("IsDisabled") != "Yes":
+                found.append((x["Code"], str(x["Value"]).lower()))
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    walk(http_json("https://data.usajobs.gov/api/codelist/hiringpaths"))
+    codes = []
+    for needles in wanted:
+        for code, value in found:
+            if any(n in value for n in needles) and code not in codes:
+                codes.append(code)
+    return codes
+
+
+def fetch_usajobs(query, key, email, path_code=None):
+    qs = {"Keyword": query, "ResultsPerPage": 50}
+    if path_code:
+        qs["HiringPath"] = path_code
+    d = http_json("https://data.usajobs.gov/api/search?" + urllib.parse.urlencode(qs),
+                  headers={"User-Agent": email, "Authorization-Key": key})
+    out = []
+    for item in (d.get("SearchResult") or {}).get("SearchResultItems") or []:
+        o = item.get("MatchedObjectDescriptor") or {}
+        details = (o.get("UserArea") or {}).get("Details") or {}
+        apply_uris = o.get("ApplyURI") or [""]
+        out.append(dict(
+            source="USAJOBS", ext_id=str(item.get("MatchedObjectId")), title=o.get("PositionTitle", ""),
+            company=o.get("OrganizationName", ""), location=o.get("PositionLocationDisplay", ""),
+            url=safe_url(o.get("PositionURI")) or safe_url(apply_uris[0]),
+            description=strip_html(" ".join(filter(None, [details.get("JobSummary"), o.get("QualificationSummary")]))),
+            posted=(o.get("PublicationStartDate") or "")[:10]))
+    return out
+
+
 def relevant(job, words):
     title = (job["title"] or "").lower()
     return any(term_in(w, title) for w in words)
 
 
-def run_search(profile):
+def run_search(profile, settings=None):
     queries = split_terms(profile.get("titles")) or split_terms(profile.get("major"))
     if not queries:
         raise ValueError("Add at least one target job title (or your major) in the Profile tab first.")
@@ -226,6 +287,17 @@ def run_search(profile):
     tasks.append(("Arbeitnow", fetch_arbeitnow, (None,), True))
     tasks += [("The Muse", fetch_muse, (lv, p), True) for lv in muse_levels for p in (1, 2, 3)]
 
+    uj_key = (settings or {}).get("usajobs_key", "")
+    uj_email = (settings or {}).get("usajobs_email", "")
+    if uj_key and uj_email:  # optional source: only used once you have saved a key
+        try:
+            codes = usajobs_path_codes(level)
+        except Exception:
+            codes = []  # lookup failed: search without the student/graduate filter
+        for q in queries[:2]:
+            for code in codes or [None]:
+                tasks.append(("USAJOBS", fetch_usajobs, (q, uj_key, uj_email, code), False))
+
     found, errors = [], {}
     with ThreadPoolExecutor(max_workers=6) as ex:
         futures = [(name, ex.submit(fn, *args), filt) for name, fn, args, filt in tasks]
@@ -234,7 +306,8 @@ def run_search(profile):
                 jobs = fut.result()
                 found += [j for j in jobs if relevant(j, words)] if filt else jobs
             except Exception as e:  # network down, API changed, etc.
-                errors[name] = str(e)[:120]
+                msg = str(e)[:120]
+                errors[name] = msg.replace(uj_key, "***") if uj_key else msg
 
     if profile.get("remote_only"):
         found = [j for j in found if "remote" in (j["location"] or "").lower()]
@@ -533,6 +606,35 @@ def api_save_profile(body):
     return p
 
 
+def api_get_settings():
+    s = get_settings()  # the key itself is never sent back to the browser
+    return {"usajobs_email": s.get("usajobs_email", ""), "usajobs_key_set": bool(s.get("usajobs_key"))}
+
+
+def api_save_settings(body):
+    s = get_settings()
+    if body.get("clear_usajobs"):
+        s.pop("usajobs_key", None)
+        s.pop("usajobs_email", None)
+    else:
+        email = str(body.get("usajobs_email") or "").strip()
+        key = str(body.get("usajobs_key") or "").strip()
+        for v in (email, key):
+            if re.search(r"[\x00-\x20\x7f]", v) or len(v) > 200:
+                raise ValueError("The email and key can't contain spaces or line breaks.")
+        if email:
+            if not re.fullmatch(r"[^@]+@[^@]+\.[^@]+", email):
+                raise ValueError("Enter the email address you used when you requested the key.")
+            s["usajobs_email"] = email
+        if key:
+            s["usajobs_key"] = key
+        if s.get("usajobs_key") and not s.get("usajobs_email"):
+            raise ValueError("Enter the email address you used when you requested the key.")
+    with conn() as c:
+        c.execute("INSERT OR REPLACE INTO kv(k, v) VALUES('settings', ?)", (json.dumps(s),))
+    return api_get_settings()
+
+
 def api_letter(job_id):
     job = api_get_job(job_id)
     p = get_profile()
@@ -590,8 +692,13 @@ def handle_api(method, path, body):
             return api_list_jobs()
         if method == "POST":
             return api_add_job(body)
+    elif path == "/settings":
+        if method == "GET":
+            return api_get_settings()
+        if method == "POST":
+            return api_save_settings(body)
     elif path == "/search" and method == "POST":
-        return run_search(get_profile())
+        return run_search(get_profile(), get_settings())
     else:
         m = re.fullmatch(r"/jobs/(\d+)", path)
         if m:

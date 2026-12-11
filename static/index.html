@@ -138,6 +138,22 @@
       </div>
       <div class="row"><button class="primary" id="saveProfile">Save profile</button></div>
     </div>
+
+    <div class="card" style="max-width:760px">
+      <h3 style="margin-top:0">Optional: federal jobs (USAJOBS)</h3>
+      <p class="hint">Adds US federal internships and entry-level jobs (NASA, Navy, Air Force, and more) to your search.
+        It's free, but USAJOBS requires you to
+        <a href="https://developer.usajobs.gov/apirequest/" target="_blank" rel="noopener noreferrer">request an API key</a>
+        first. They email it to you. Paste it below once and it's used on every search.</p>
+      <div class="grid2">
+        <div><label>Email you used to request the key</label><input id="s_email" type="email" autocomplete="off"></div>
+        <div><label>API key</label><input id="s_key" type="password" autocomplete="off" placeholder="Paste your key"></div>
+      </div>
+      <div class="hint" id="s_status" style="margin-top:8px"></div>
+      <div class="row"><button class="danger" id="clearKey">Remove key</button><button class="primary" id="saveKey">Save key</button></div>
+      <div class="hint">The key is stored only in the database on this computer (the <code>data</code> folder, which git ignores)
+        and is never shown again or sent anywhere except USAJOBS.</div>
+    </div>
   </section>
 </main>
 
@@ -340,7 +356,25 @@ $("#saveProfile").onclick = () => guard(async () => {
   await load(); renderProfile(); toast("Profile saved. Matches re-ranked.");
 });
 
+/* ---------- settings (USAJOBS key) ---------- */
+function showSettings(s) {
+  $("#s_email").value = s.usajobs_email || "";
+  $("#s_key").value = "";
+  $("#s_status").textContent = s.usajobs_key_set
+    ? "✓ A key is saved and will be used when you search. Leave the key box empty to keep it."
+    : "No key saved yet, so USAJOBS is skipped.";
+}
+$("#saveKey").onclick = () => guard(async () => {
+  showSettings(await api("/settings", "POST", {usajobs_email: $("#s_email").value, usajobs_key: $("#s_key").value}));
+  toast("Saved. Federal jobs will be included next time you press Find new jobs.");
+});
+$("#clearKey").onclick = () => guard(async () => {
+  showSettings(await api("/settings", "POST", {clear_usajobs: true}));
+  toast("Key removed.");
+});
+
 load().then(renderProfile).catch(e => toast(e.message));
+api("/settings").then(showSettings).catch(() => {});
 </script>
 </body>
 </html>

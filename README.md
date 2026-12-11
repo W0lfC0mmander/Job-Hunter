@@ -29,7 +29,13 @@ Your browser opens at http://localhost:8000. (`--port 9000` and `--no-browser` a
 ## Where jobs come from
 
 Free public APIs that need no keys: Remotive, Arbeitnow, and The Muse. If a source is down,
-the app tells you and keeps going. Many big boards (LinkedIn, Indeed) forbid scraping, so use
+the app tells you and keeps going.
+
+**Optional: USAJOBS (US federal jobs).** Request a free API key at https://developer.usajobs.gov/apirequest/
+(they email it to you), then paste your email and key into the **Federal jobs** card at the bottom of
+the Profile tab. The app then also searches USAJOBS, limited to the student and recent-graduate
+(Pathways) hiring paths that match your "Looking for" setting. The key is stored only in the local
+database (`data/`, ignored by git) and is never sent back to the browser. Without a key, USAJOBS is skipped. Many big boards (LinkedIn, Indeed) forbid scraping, so use
 **+ Add a job** to track postings you find there.
 
 ## How scoring works
